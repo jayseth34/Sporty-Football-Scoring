@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Football Live Score</title>
+
+<style>
+body {
+  margin: 0;
+  font-family: Arial, sans-serif;
+  background: #eaf1f8;
+}
+
+.container {
+  max-width: 900px;
+  margin: auto;
+  padding: 20px;
+}
+
+.scoreboard {
+  background: white;
+  padding: 20px;
+  border-radius: 10px;
+  text-align: center;
+  margin-bottom: 20px;
+}
+
+.teams {
+  display: flex;
+  justify-content: space-between;
+  font-size: 24px;
+  font-weight: bold;
+}
+
+.score {
+  font-size: 48px;
+  margin: 15px 0;
+}
+
+.minute {
+  font-size: 22px;
+  font-weight: bold;
+}
+
+.admin-panel {
+  background: white;
+  padding: 20px;
+  border-radius: 10px;
+  margin-bottom: 20px;
+  display: none;
+}
+
+.buttons {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+button {
+  padding: 10px 15px;
+  border: none;
+  background: #007bff;
+  color: white;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+button.danger { background: #dc3545; }
+button.undo { background: #6c757d; }
+
+select {
+  width: 100%;
+  padding: 8px;
+}
+</style>
+</head>
+<body>
+
+<div class="container">
+
+  <!-- Scoreboard -->
+  <div class="scoreboard">
+    <div class="teams">
+      <span id="teamA"></span>
+      <span id="teamB"></span>
+    </div>
+    <div class="score" id="score">0 - 0</div>
+    <div class="minute" id="minute">90:00</div>
+  </div>
+
+  <!-- Admin Panel -->
+  <div class="admin-panel" id="adminPanel">
+    <div class="buttons">
+      <button onclick="startMatch()">Start Match</button>
+      <button onclick="openGoalPanel('A')">Goal Team A</button>
+      <button onclick="openGoalPanel('B')">Goal Team B</button>
+      <button class="undo" onclick="undoLast()">Undo</button>
+      <button class="danger" onclick="endMatch()">End Match</button>
+    </div>
+  </div>
+
+  <!-- Goal Panel -->
+  <div class="admin-panel" id="goalPanel">
+    <h3>Goal Details</h3>
+
+    <label>Scorer</label>
+    <select id="scorerSelect"></select>
+
+    <br/><br/>
+
+    <label>Assist</label>
+    <select id="assistSelect">
+      <option value="">No Assist</option>
+    </select>
+
+    <br/><br/>
+
+    <button onclick="confirmGoal()">Confirm Goal</button>
+    <button onclick="cancelGoal()">Cancel</button>
+  </div>
+
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/7.0.5/signalr.min.js"></script>
+
+<script>
+const API_BASE = "https://be.sportyfy.in";
+
+const urlParams = new URLSearchParams(window.location.search);
+const matchId = urlParams.get("matchId");
+const isAdmin = urlParams.get("isAdmin") === "true";
+
+let state = {
+  teamAId: urlParams.get("teamAId"),
+  teamBId: urlParams.get("teamBId"),
+  teamAName: urlParams.get("teamAName") || "Team A",
+  teamBName: urlParams.get("teamBName") || "Team B",
+  teamAScore: 0,
+  teamBScore: 0,
+  remainingSeconds: 5400
+};
+
+let timerInterval = null;
+let historyStack = [];
+let teamAPlayers = [];
+let teamBPlayers = [];
+let currentGoalTeam = null;
+
+function render() {
+  document.getElementById("teamA").innerText = state.teamAName;
+  document.getElementById("teamB").innerText = state.teamBName;
+  document.getElementById("score").innerText =
+    state.teamAScore + " - " + state.teamBScore;
+
+  let m = Math.floor(state.remainingSeconds / 60);
+  let s = state.remainingSeconds % 60;
+  document.getElementById("minute").innerText =
+    m + ":" + String(s).padStart(2, "0");
+}
+
+function startLocalTimer() {
+  if (timerInterval) clearInterval(timerInterval);
+
+  timerInterval = setInterval(() => {
+    if (state.remainingSeconds > 0) {
+      state.remainingSeconds--;
+      render();
+    }
+  }, 1000);
+}
+
+function sendUpdate(payload) {
+  fetch(`${API_BASE}/api/score/update-football`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+}
+
+function startMatch() {
+  historyStack.push({ ...state });
+
+  state.remainingSeconds = 5400;
+  render();
+  startLocalTimer();
+
+  sendUpdate({
+    matchId: parseInt(matchId),
+    ...state,
+    eventType: "start",
+    isMatchOver: false
+  });
+}
+
+function openGoalPanel(team) {
+  currentGoalTeam = team;
+  const players = team === "A" ? teamAPlayers : teamBPlayers;
+
+  const scorer = document.getElementById("scorerSelect");
+  const assist = document.getElementById("assistSelect");
+
+  scorer.innerHTML = "";
+  assist.innerHTML = `<option value="">No Assist</option>`;
+
+  players.forEach(p => {
+    scorer.innerHTML += `<option value="${p.id}">${p.name}</option>`;
+    assist.innerHTML += `<option value="${p.id}">${p.name}</option>`;
+  });
+
+  document.getElementById("goalPanel").style.display = "block";
+}
+
+function confirmGoal() {
+  historyStack.push({ ...state });
+
+  const scorerId = document.getElementById("scorerSelect").value;
+  const assistId = document.getElementById("assistSelect").value;
+
+  const players = currentGoalTeam === "A" ? teamAPlayers : teamBPlayers;
+  const scorer = players.find(p => p.id == scorerId);
+  const assist = players.find(p => p.id == assistId);
+
+  if (currentGoalTeam === "A") state.teamAScore++;
+  else state.teamBScore++;
+
+  render();
+
+  sendUpdate({
+    matchId: parseInt(matchId),
+    ...state,
+    eventType: "goal",
+    teamId: currentGoalTeam === "A" ? state.teamAId : state.teamBId,
+    playerId: scorer?.id || 0,
+    playerName: scorer?.name || "",
+    assistPlayerId: assist?.id || null,
+    assistPlayerName: assist?.name || null,
+    isMatchOver: false
+  });
+
+  cancelGoal();
+}
+
+function cancelGoal() {
+  document.getElementById("goalPanel").style.display = "none";
+}
+
+function undoLast() {
+  if (historyStack.length === 0) return;
+
+  state = historyStack.pop();
+  render();
+
+  sendUpdate({
+    matchId: parseInt(matchId),
+    ...state,
+    eventType: "undo",
+    isMatchOver: false
+  });
+}
+
+function endMatch() {
+  sendUpdate({
+    matchId: parseInt(matchId),
+    ...state,
+    eventType: "fulltime",
+    isMatchOver: true
+  });
+}
+
+async function loadPlayers() {
+  const resA = await fetch(`${API_BASE}/api/Player/GetPlayerListByTeam/${state.teamAId}`);
+  teamAPlayers = (await resA.json()).data || [];
+
+  const resB = await fetch(`${API_BASE}/api/Player/GetPlayerListByTeam/${state.teamBId}`);
+  teamBPlayers = (await resB.json()).data || [];
+}
+
+function startSignalR() {
+  const connection = new signalR.HubConnectionBuilder()
+    .withUrl(`${API_BASE}/scoreHub`, {
+      transport: signalR.HttpTransportType.LongPolling,
+      withCredentials: true
+    })
+    .withAutomaticReconnect()
+    .build();
+
+  connection.on("ReceiveFootballUpdate", data => {
+  state = { ...state, ...data };
+
+  render();
+});
+
+  connection.start()
+    .then(() => connection.invoke("JoinMatchGroup", matchId.toString()));
+}
+
+if (isAdmin) {
+  document.getElementById("adminPanel").style.display = "block";
+}
+
+loadPlayers();
+loadInitialState();
+startSignalR();
+
+
+async function loadInitialState() {
+  try {
+    const res = await fetch(`${API_BASE}/api/score/live/${matchId}`);
+    const json = await res.json();
+
+    if (json && json.data) {
+      state = { ...state, ...json.data };
+
+      // calculate remaining time
+      if (state.remainingSeconds) {
+        // use server value
+      } else {
+        // fallback if only minute exists
+        const duration = 90;
+        const minutePlayed = state.currentMinute || 0;
+        state.remainingSeconds = (duration * 60) - (minutePlayed * 60);
+      }
+
+      render();
+      startLocalTimer();
+    }
+  } catch (err) {
+    console.log("No cached match state found");
+  }
+}
+
+</script>
+
+</body>
+</html>
